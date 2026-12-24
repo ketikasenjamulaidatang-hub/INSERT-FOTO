@@ -95,31 +95,71 @@ def open_workbook_safe(excel_path: Path, work_dir: Path):
         raise
 
 
-def detect_columns(ws, header_search_rows=(6, 7, 8, 9, 10)):
-    col_map = {}
+def detect_column_groups(ws, header_search_rows=(6, 7, 8, 9, 10)):
+    headers = []
     for r in header_search_rows:
         if r > ws.max_row:
             continue
         for c in range(1, ws.max_column + 1):
-            val = str(ws.cell(r, c).value or "").strip().lower()
-            if not val:
-                continue
-            letter = get_column_letter(c)
-            if any(k in val for k in ("aksesoris", "asesoris", "port", "splitter", "panel", "dalam")):
-                col_map.setdefault("aksesoris", letter)
-            elif any(k in val for k in ("label", "qr", "id")):
-                if c > 1:
-                    col_map.setdefault("label", letter)
-            elif any(k in val for k in ("pondasi", "fondasi", "pedestal", "klem", "mounting")):
-                col_map.setdefault("pondasi", letter)
-            elif any(k in val for k in ("full", "keseluruhan", "luar", "lokasi")):
-                col_map.setdefault("full", letter)
+            value = str(ws.cell(r, c).value or "").strip().lower()
+            if value:
+                headers.append((r, c, value))
 
-    col_map.setdefault("aksesoris", "B")
-    col_map.setdefault("label", "C")
-    col_map.setdefault("pondasi", "D")
-    col_map.setdefault("full", "E")
-    return col_map
+    def category_for(value):
+        if any(k in value for k in ("aksesoris", "asesoris", "port", "splitter", "panel", "dalam")):
+            return "aksesoris"
+        if any(k in value for k in ("pondasi", "fondasi", "pedestal", "klem", "mounting")):
+            return "pondasi"
+        if any(k in value for k in ("full", "keseluruhan", "luar", "lokasi")):
+            return "full"
+        if any(k in value for k in ("label", "qr")):
+            return "label"
+        return None
+
+    id_cols = sorted({
+        c for _, c, value in headers
+        if re.sub(r"[^a-z0-9]", "", value) == "idtiang"
+    })
+    if not id_cols:
+        columns = {}
+        for _, col, value in headers:
+            category = category_for(value)
+            if category:
+                columns.setdefault(category, get_column_letter(col))
+        for category, col in {
+            "aksesoris": "B", "label": "C", "pondasi": "D", "full": "E",
+        }.items():
+            columns.setdefault(category, col)
+        return [{"id_col": 1, "columns": columns}]
+
+    groups = []
+    for index, id_col in enumerate(id_cols):
+        end_col = id_cols[index + 1] if index + 1 < len(id_cols) else ws.max_column + 1
+        category_headers = {}
+        for row, col, value in headers:
+            category = category_for(value)
+            if id_col < col < end_col and category:
+                current = category_headers.get(category)
+                if current is None or row > current[0]:
+                    category_headers[category] = (row, col)
+        groups.append({
+            "id_col": id_col,
+            "columns": {
+                category: get_column_letter(col)
+                for category, (_, col) in category_headers.items()
+            },
+        })
+    return groups
+
+
+def image_anchor_cell(image):
+    anchor = image.anchor
+    if isinstance(anchor, str):
+        return anchor
+    marker = getattr(anchor, "_from", None)
+    if marker is None:
+        return None
+    return f"{get_column_letter(marker.col + 1)}{marker.row + 1}"
 
 
 def get_merged_box_px(ws, row: int, col_letter: str, pad_px: int = 6, dpi_scale: float = 1.0):
@@ -392,14 +432,24 @@ class App(tk.Tk):
                 return
 
             ws_base = wb_base[sheet]
-            col_map = detect_columns(ws_base)
-            self.log(f"Mapping kolom ({sheet}): {col_map}")
+            column_groups = detect_column_groups(ws_base)
+            self.log(
+                f"Mapping kolom ({sheet}): "
+                + "; ".join(
+                    f"ID {get_column_letter(group['id_col'])} -> {group['columns']}"
+                    for group in column_groups
+                )
+            )
 
             row_by_norm = {}
-            for r in range(start_row, ws_base.max_row + 1):
-                val = str(ws_base.cell(r, 1).value or "").strip()
-                if val:
-                    row_by_norm[norm_id(val)] = (r, val)
+            for group in column_groups:
+                id_col = group["id_col"]
+                for r in range(start_row, ws_base.max_row + 1):
+                    val = str(ws_base.cell(r, id_col).value or "").strip()
+                    if val:
+                        row_by_norm.setdefault(norm_id(val), []).append(
+                            (r, val, id_col, group["columns"])
+                        )
 
             if self.mode.get() == "manual":
                 manual_ids = parse_manual_ids(self.txt_manual.get("1.0", "end"))
@@ -408,40 +458,31 @@ class App(tk.Tk):
                     self.after(0, lambda: messagebox.showerror("Error", "Masukkan minimal 1 ID manual."))
                     return
                 targets = []
-                next_row = ws_base.max_row + 1
+                first_group = column_groups[0]
+                id_col = first_group["id_col"]
+                next_row = max(start_row, ws_base.max_row + 1)
                 for mid in manual_ids:
                     key = norm_id(mid)
                     if key in row_by_norm:
-                        targets.append((row_by_norm[key][0], row_by_norm[key][1]))
+                        targets.append(row_by_norm[key][0])
                     else:
-                        ws_base.cell(next_row, 1, mid)
-                        targets.append((next_row, mid))
+                        ws_base.cell(next_row, id_col, mid)
+                        targets.append((next_row, mid, id_col, first_group["columns"]))
                         next_row += 1
             else:
-                targets = [(r, val) for r, val in row_by_norm.values()]
+                targets = [
+                    target
+                    for group_targets in row_by_norm.values()
+                    for target in group_targets
+                ]
             wb_base.close()
 
             chunks = [targets[i:i + chunk_size] for i in range(0, len(targets), chunk_size)]
             for part_idx, chunk in enumerate(chunks, start=1):
                 wb = openpyxl.load_workbook(effective_excel)
                 ws = wb[sheet]
-                active_rows = {r for r, _ in chunk}
-
-                for r in range(ws.max_row, start_row - 1, -1):
-                    val = str(ws.cell(r, 1).value or "").strip()
-                    if val and r not in active_rows:
-                        ws.delete_rows(r, 1)
-
-                cur_map = {}
-                for r in range(start_row, ws.max_row + 1):
-                    val = str(ws.cell(r, 1).value or "").strip()
-                    if val:
-                        cur_map[norm_id(val)] = (r, val)
-
-                for _, id_tiang in chunk:
-                    r, val = cur_map.get(norm_id(id_tiang), (None, id_tiang))
-                    if r is None:
-                        continue
+                for r, val, id_col, col_map in chunk:
+                    ws.cell(r, id_col, val)
                     for cat_key, col_letter in col_map.items():
                         src = pilih_foto_terbaik(photo_index, val, profile["keywords"][cat_key])
                         if not src:
@@ -456,6 +497,10 @@ class App(tk.Tk):
                         xl_img = XLImage(str(dst))
                         xl_img.width = new_w
                         xl_img.height = new_h
+                        ws._images = [
+                            image for image in ws._images
+                            if image_anchor_cell(image) != anchor_cell
+                        ]
                         ws.add_image(xl_img, anchor_cell)
                         total_inserted += 1
 
