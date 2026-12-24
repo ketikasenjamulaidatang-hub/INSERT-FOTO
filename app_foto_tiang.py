@@ -1,3 +1,4 @@
+import csv
 import re
 import shutil
 import subprocess
@@ -10,18 +11,64 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 from PIL import Image, ImageOps
 import openpyxl
 from openpyxl.drawing.image import Image as XLImage
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
-APP_VERSION = "v2"
-
-DEFAULT_KEYWORDS = {
-    "aksesoris": ["aksesoris", "acc", "asesoris"],
-    "label": ["label", "label tiang", "label_tiang", "label-tiang"],
-    "pondasi": ["pondasi", "fondasi"],
-    "full": ["full", "keseluruhan", "full_keseluruhan", "full-keseluruhan"],
+ASSET_PROFILES = {
+    "TIANG 6m": {
+        "default_sheet": "PHOTO TIANG 6m",
+        "keywords": {
+            "aksesoris": ["aksesoris", "acc", "asesoris"],
+            "label": ["label", "label tiang", "label_tiang", "label-tiang"],
+            "pondasi": ["pondasi", "fondasi"],
+            "full": ["full", "keseluruhan", "full_keseluruhan", "full-keseluruhan"],
+        },
+    },
+    "TIANG 7m": {
+        "default_sheet": "FOTO TIANG 7m",
+        "keywords": {
+            "aksesoris": ["aksesoris", "acc", "asesoris"],
+            "label": ["label", "label tiang", "label_tiang", "label-tiang"],
+            "pondasi": ["pondasi", "fondasi"],
+            "full": ["full", "keseluruhan", "full_keseluruhan", "full-keseluruhan"],
+        },
+    },
+    "TIANG 8m": {
+        "default_sheet": "FOTO TIANG 8m",
+        "keywords": {
+            "aksesoris": ["aksesoris", "acc", "asesoris"],
+            "label": ["label", "label tiang", "label_tiang", "label-tiang"],
+            "pondasi": ["pondasi", "fondasi"],
+            "full": ["full", "keseluruhan", "full_keseluruhan", "full-keseluruhan"],
+        },
+    },
+    "TIANG 9m": {
+        "default_sheet": "FOTO TIANG 9m",
+        "keywords": {
+            "aksesoris": ["aksesoris", "acc", "asesoris"],
+            "label": ["label", "label tiang", "label_tiang", "label-tiang"],
+            "pondasi": ["pondasi", "fondasi"],
+            "full": ["full", "keseluruhan", "full_keseluruhan", "full-keseluruhan"],
+        },
+    },
+    "ODC": {
+        "default_sheet": "FOTO ODC",
+        "keywords": {
+            "aksesoris": ["dalam", "port", "splitter", "panel", "aksesoris"],
+            "label": ["label", "qr", "id", "nama"],
+            "pondasi": ["pondasi", "pedestal", "bawah", "mounting"],
+            "full": ["full", "luar", "keseluruhan", "site", "lokasi"],
+        },
+    },
+    "ODP": {
+        "default_sheet": "FOTO ODP",
+        "keywords": {
+            "aksesoris": ["dalam", "port", "adapter", "splitter", "aksesoris"],
+            "label": ["label", "qr", "id", "nama"],
+            "pondasi": ["tiang", "klem", "mounting", "pondasi"],
+            "full": ["full", "luar", "keseluruhan", "site", "lokasi"],
+        },
+    },
 }
-
-PX_TO_PT = 0.75
 
 
 def norm_id(text: str) -> str:
@@ -32,7 +79,6 @@ def open_workbook_safe(excel_path: Path, work_dir: Path):
     try:
         return openpyxl.load_workbook(excel_path), excel_path
     except Exception:
-        # Coba konversi via LibreOffice jika tersedia (opsional)
         soffice = shutil.which("soffice") or shutil.which("libreoffice")
         if soffice:
             converted_dir = work_dir / "converted"
@@ -49,7 +95,7 @@ def open_workbook_safe(excel_path: Path, work_dir: Path):
         raise
 
 
-def detect_columns(ws, header_search_rows=(7, 8, 9, 10)):
+def detect_columns(ws, header_search_rows=(6, 7, 8, 9, 10)):
     col_map = {}
     for r in header_search_rows:
         if r > ws.max_row:
@@ -59,16 +105,16 @@ def detect_columns(ws, header_search_rows=(7, 8, 9, 10)):
             if not val:
                 continue
             letter = get_column_letter(c)
-            if "aksesoris" in val or "asesoris" in val:
+            if any(k in val for k in ("aksesoris", "asesoris", "port", "splitter", "panel", "dalam")):
                 col_map.setdefault("aksesoris", letter)
-            elif "label" in val:
-                col_map.setdefault("label", letter)
-            elif "pondasi" in val or "fondasi" in val:
+            elif any(k in val for k in ("label", "qr", "id")):
+                if c > 1:
+                    col_map.setdefault("label", letter)
+            elif any(k in val for k in ("pondasi", "fondasi", "pedestal", "klem", "mounting")):
                 col_map.setdefault("pondasi", letter)
-            elif "full" in val or "keseluruhan" in val:
+            elif any(k in val for k in ("full", "keseluruhan", "luar", "lokasi")):
                 col_map.setdefault("full", letter)
 
-    # Fallback default B, C, D, E
     col_map.setdefault("aksesoris", "B")
     col_map.setdefault("label", "C")
     col_map.setdefault("pondasi", "D")
@@ -76,43 +122,90 @@ def detect_columns(ws, header_search_rows=(7, 8, 9, 10)):
     return col_map
 
 
-def cari_folder_id(root: Path, id_tiang: str) -> Path | None:
-    target_norm = norm_id(id_tiang)
-    if not target_norm:
-        return None
-    exact = root / id_tiang
-    if exact.is_dir():
-        return exact
-    for p in root.iterdir():
-        if p.is_dir() and target_norm in norm_id(p.name):
-            return p
-    return None
+def get_merged_box_px(ws, row: int, col_letter: str, pad_px: int = 6, dpi_scale: float = 1.0):
+    col_idx = column_index_from_string(col_letter)
+    r_start = r_end = row
+    c_start = c_end = col_idx
+
+    for rng in ws.merged_cells.ranges:
+        if rng.min_row <= row <= rng.max_row and rng.min_col <= col_idx <= rng.max_col:
+            r_start, r_end = rng.min_row, rng.max_row
+            c_start, c_end = rng.min_col, rng.max_col
+            break
+
+    total_w_px = 0.0
+    for c in range(c_start, c_end + 1):
+        w_char = ws.column_dimensions[get_column_letter(c)].width
+        if not w_char:
+            w_char = ws.sheet_format.defaultColWidth or 12
+        total_w_px += max(10.0, float(w_char) * 7.5 + 5.0)
+
+    total_h_px = 0.0
+    for r in range(r_start, r_end + 1):
+        h_pt = ws.row_dimensions[r].height
+        if not h_pt:
+            h_pt = ws.sheet_format.defaultRowHeight or 18
+        total_h_px += float(h_pt) * (96.0 / 72.0)
+
+    box_w = max(40, int((total_w_px - pad_px * 2) * dpi_scale))
+    box_h = max(40, int((total_h_px - pad_px * 2) * dpi_scale))
+    anchor_cell = f"{get_column_letter(c_start)}{r_start}"
+    return anchor_cell, box_w, box_h
 
 
-def pilih_foto_terbaik(root: Path, folder_id: Path | None, id_tiang: str, cat_key: str) -> Path | None:
+def index_photos(root: Path):
     exts = {".jpg", ".jpeg", ".png", ".webp"}
-    target_norm = norm_id(id_tiang)
-    keywords = DEFAULT_KEYWORDS[cat_key]
+    files = []
+    for p in root.rglob("*"):
+        if p.is_file() and p.suffix.lower() in exts:
+            files.append((p, norm_id(p.parent.name), norm_id(p.stem), p.stem.lower(), p.stat().st_mtime))
+    return files
 
-    search_roots = [folder_id] if folder_id else [root]
-    candidates = []
 
-    for sr in search_roots:
-        for p in sr.rglob("*"):
-            if not p.is_file() or p.suffix.lower() not in exts:
-                continue
-            name_low = p.stem.lower()
-            name_norm = norm_id(p.stem)
-
-            if folder_id is None and target_norm not in name_norm:
-                continue
-            if any(kw in name_low for kw in keywords):
-                candidates.append(p)
-
-    if not candidates:
+def pilih_foto_terbaik(photo_index, id_tiang: str, keywords: list[str]) -> Path | None:
+    target = norm_id(id_tiang)
+    if not target:
         return None
-    candidates.sort(key=lambda f: f.stat().st_mtime, reverse=True)
-    return candidates[0]
+    matches = []
+    for p, parent_norm, stem_norm, stem_low, mtime in photo_index:
+        if target not in parent_norm and target not in stem_norm:
+            continue
+        if any(kw in stem_low for kw in keywords):
+            matches.append((mtime, p))
+    if not matches:
+        return None
+    matches.sort(key=lambda x: x[0], reverse=True)
+    return matches[0][1]
+
+
+def compress_and_fit(
+    src: Path,
+    dst: Path,
+    box_w: int,
+    box_h: int,
+    mode: str,
+    quality: int,
+    max_bytes: int,
+):
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        if mode == "fill_crop":
+            im = ImageOps.fit(im, (box_w, box_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+            new_w, new_h = box_w, box_h
+        else:
+            ratio = min(box_w / im.width, box_h / im.height)
+            new_w = max(1, int(im.width * ratio))
+            new_h = max(1, int(im.height * ratio))
+            im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+        q = max(40, min(95, quality))
+        while True:
+            im.save(dst, "JPEG", quality=q, optimize=True, progressive=True, subsampling=2)
+            if dst.stat().st_size <= max_bytes or q <= 45:
+                break
+            q -= 6
+
+        return new_w, new_h
 
 
 def parse_manual_ids(raw: str) -> list[str]:
@@ -128,55 +221,84 @@ def parse_manual_ids(raw: str) -> list[str]:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(f"Insert Foto Tiang (Batch & Manual ID) - {APP_VERSION}")
-        self.geometry("760x580")
+        self.title("Insert Foto Aset FTTH + Auto-Compress - v5")
+        self.geometry("830x660")
 
         self.excel_path = tk.StringVar()
         self.foto_dir = tk.StringVar()
+        self.asset_type = tk.StringVar(value="TIANG 6m")
         self.sheet_name = tk.StringVar(value="PHOTO TIANG 6m")
         self.start_row = tk.StringVar(value="10")
+        self.chunk_size = tk.StringVar(value="250")
+        self.fit_mode = tk.StringVar(value="fit")
         self.mode = tk.StringVar(value="batch")
+        self.jpeg_quality = tk.StringVar(value="72")
+        self.max_kb = tk.StringVar(value="90")
+        self.dpi_scale = tk.StringVar(value="1.0")
 
         self._build_ui()
 
     def _build_ui(self):
-        pad = {"padx": 8, "pady": 4}
+        pad = {"padx": 6, "pady": 4}
         frm = ttk.Frame(self)
         frm.pack(fill="both", expand=True, padx=10, pady=10)
 
         ttk.Label(frm, text="Template Excel (.xlsx):").grid(row=0, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.excel_path, width=58).grid(row=0, column=1, **pad)
+        ttk.Entry(frm, textvariable=self.excel_path, width=66).grid(row=0, column=1, **pad)
         ttk.Button(frm, text="Pilih", command=self.pick_excel).grid(row=0, column=2, **pad)
 
         ttk.Label(frm, text="Folder Induk Foto:").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.foto_dir, width=58).grid(row=1, column=1, **pad)
+        ttk.Entry(frm, textvariable=self.foto_dir, width=66).grid(row=1, column=1, **pad)
         ttk.Button(frm, text="Pilih", command=self.pick_folder).grid(row=1, column=2, **pad)
 
         row2 = ttk.Frame(frm)
         row2.grid(row=2, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(row2, text="Nama Sheet:").pack(side="left")
-        self.cmb_sheet = ttk.Combobox(row2, textvariable=self.sheet_name, width=28, values=["PHOTO TIANG 6m", "FOTO TIANG 7m", "FOTO TIANG 9m"])
-        self.cmb_sheet.pack(side="left", padx=(4, 16))
-        ttk.Label(row2, text="Baris Awal ID:").pack(side="left")
-        ttk.Entry(row2, textvariable=self.start_row, width=8).pack(side="left", padx=4)
+        ttk.Label(row2, text="Aset:").pack(side="left")
+        cmb_asset = ttk.Combobox(row2, textvariable=self.asset_type, width=12, values=list(ASSET_PROFILES.keys()), state="readonly")
+        cmb_asset.pack(side="left", padx=(4, 10))
+        cmb_asset.bind("<<ComboboxSelected>>", self.on_asset_change)
+
+        ttk.Label(row2, text="Sheet:").pack(side="left")
+        self.cmb_sheet = ttk.Combobox(row2, textvariable=self.sheet_name, width=22)
+        self.cmb_sheet.pack(side="left", padx=(4, 10))
+
+        ttk.Label(row2, text="Baris Awal:").pack(side="left")
+        ttk.Entry(row2, textvariable=self.start_row, width=6).pack(side="left", padx=(4, 10))
+
+        ttk.Label(row2, text="Batch/File:").pack(side="left")
+        ttk.Entry(row2, textvariable=self.chunk_size, width=6).pack(side="left", padx=4)
 
         row3 = ttk.Frame(frm)
         row3.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Radiobutton(row3, text="Proses Semua ID di Sheet (Batch)", variable=self.mode, value="batch").pack(side="left", padx=(0, 16))
-        ttk.Radiobutton(row3, text="Input ID Manual Saja", variable=self.mode, value="manual").pack(side="left")
+        ttk.Radiobutton(row3, text="Batch Semua ID", variable=self.mode, value="batch").pack(side="left", padx=(0, 10))
+        ttk.Radiobutton(row3, text="ID Manual", variable=self.mode, value="manual").pack(side="left", padx=(0, 18))
+        ttk.Radiobutton(row3, text="Fit", variable=self.fit_mode, value="fit").pack(side="left", padx=(0, 6))
+        ttk.Radiobutton(row3, text="Fill/Crop", variable=self.fit_mode, value="fill_crop").pack(side="left", padx=(0, 16))
+
+        ttk.Label(row3, text="Quality:").pack(side="left")
+        ttk.Entry(row3, textvariable=self.jpeg_quality, width=5).pack(side="left", padx=(2, 8))
+        ttk.Label(row3, text="Max KB:").pack(side="left")
+        ttk.Entry(row3, textvariable=self.max_kb, width=6).pack(side="left", padx=(2, 8))
+        ttk.Label(row3, text="Scale:").pack(side="left")
+        ttk.Entry(row3, textvariable=self.dpi_scale, width=5).pack(side="left", padx=2)
 
         ttk.Label(frm, text="Input ID Manual (pisah enter / koma / spasi):").grid(row=4, column=0, columnspan=3, sticky="w", **pad)
-        self.txt_manual = scrolledtext.ScrolledText(frm, height=5, width=84)
+        self.txt_manual = scrolledtext.ScrolledText(frm, height=4, width=94)
         self.txt_manual.grid(row=5, column=0, columnspan=3, sticky="ew", **pad)
 
-        ttk.Button(frm, text="Jalankan & Simpan Output", command=self.start_worker).grid(row=6, column=0, columnspan=3, pady=8)
+        ttk.Button(frm, text="Jalankan (Auto-Compress + Batch)", command=self.start_worker).grid(row=6, column=0, columnspan=3, pady=6)
 
         ttk.Label(frm, text="Log Proses / Missing:").grid(row=7, column=0, columnspan=3, sticky="w", **pad)
-        self.txt_log = scrolledtext.ScrolledText(frm, height=12, width=84, state="disabled")
+        self.txt_log = scrolledtext.ScrolledText(frm, height=13, width=94, state="disabled")
         self.txt_log.grid(row=8, column=0, columnspan=3, sticky="nsew", **pad)
 
         frm.columnconfigure(1, weight=1)
         frm.rowconfigure(8, weight=1)
+
+    def on_asset_change(self, _event=None):
+        prof = ASSET_PROFILES.get(self.asset_type.get())
+        if prof and self.sheet_name.get() not in self.cmb_sheet["values"]:
+            self.sheet_name.set(prof["default_sheet"])
 
     def pick_excel(self):
         p = filedialog.askopenfilename(filetypes=[("Excel Workbook", "*.xlsx *.xlsm")])
@@ -189,11 +311,14 @@ class App(tk.Tk):
             wb.close()
             if sheets:
                 self.cmb_sheet["values"] = sheets
-                if self.sheet_name.get() not in sheets:
+                default_s = ASSET_PROFILES[self.asset_type.get()]["default_sheet"]
+                if default_s in sheets:
+                    self.sheet_name.set(default_s)
+                elif self.sheet_name.get() not in sheets:
                     self.sheet_name.set(sheets[0])
                 self.log(f"Sheet terdeteksi: {', '.join(sheets)}")
         except Exception as e:
-            self.log(f"[WARN] Gagal baca daftar sheet langsung: {e}")
+            self.log(f"[WARN] Baca sheet awal gagal: {e}")
 
     def pick_folder(self):
         p = filedialog.askdirectory()
@@ -216,98 +341,134 @@ class App(tk.Tk):
         excel_file = Path(self.excel_path.get().strip())
         foto_root = Path(self.foto_dir.get().strip())
         sheet = self.sheet_name.get().strip()
+        asset_key = self.asset_type.get()
+        profile = ASSET_PROFILES[asset_key]
 
         try:
             start_row = int(self.start_row.get().strip())
+            chunk_size = max(1, int(self.chunk_size.get().strip()))
+            quality = int(self.jpeg_quality.get().strip())
+            max_bytes = max(15_000, int(float(self.max_kb.get().strip()) * 1024))
+            dpi_scale = max(0.5, min(2.0, float(self.dpi_scale.get().strip())))
         except ValueError:
-            self.after(0, lambda: messagebox.showerror("Error", "Baris awal harus angka."))
+            self.after(0, lambda: messagebox.showerror("Error", "Periksa input angka (Baris, Batch, Quality, Max KB, Scale)."))
             return
 
         if not excel_file.exists() or not foto_root.is_dir():
             self.after(0, lambda: messagebox.showerror("Error", "Pilih file Excel dan folder foto yang valid."))
             return
 
-        tmp_root = Path(tempfile.mkdtemp(prefix="foto_tiang_"))
+        tmp_root = Path(tempfile.mkdtemp(prefix="ftth_v5_"))
+        missing_rows = []
+        output_files = []
+        total_inserted = 0
+
         try:
-            wb, effective_excel = open_workbook_safe(excel_file, tmp_root)
-        except Exception as e:
+            self.log("Mengindeks foto...")
+            photo_index = index_photos(foto_root)
+            self.log(f"Total foto terindeks: {len(photo_index)}")
+
+            wb_probe, effective_excel = open_workbook_safe(excel_file, tmp_root)
+            wb_probe.close()
+
+            wb_base = openpyxl.load_workbook(effective_excel)
+            if sheet not in wb_base.sheetnames:
+                avail = ", ".join(wb_base.sheetnames)
+                wb_base.close()
+                self.after(0, lambda: messagebox.showerror("Error", f"Sheet '{sheet}' tidak ada.\nTersedia: {avail}"))
+                return
+
+            ws_base = wb_base[sheet]
+            col_map = detect_columns(ws_base)
+            self.log(f"Mapping kolom ({sheet}): {col_map}")
+
+            row_by_norm = {}
+            for r in range(start_row, ws_base.max_row + 1):
+                val = str(ws_base.cell(r, 1).value or "").strip()
+                if val:
+                    row_by_norm[norm_id(val)] = (r, val)
+
+            if self.mode.get() == "manual":
+                manual_ids = parse_manual_ids(self.txt_manual.get("1.0", "end"))
+                if not manual_ids:
+                    wb_base.close()
+                    self.after(0, lambda: messagebox.showerror("Error", "Masukkan minimal 1 ID manual."))
+                    return
+                targets = []
+                next_row = ws_base.max_row + 1
+                for mid in manual_ids:
+                    key = norm_id(mid)
+                    if key in row_by_norm:
+                        targets.append((row_by_norm[key][0], row_by_norm[key][1]))
+                    else:
+                        ws_base.cell(next_row, 1, mid)
+                        targets.append((next_row, mid))
+                        next_row += 1
+            else:
+                targets = [(r, val) for r, val in row_by_norm.values()]
+            wb_base.close()
+
+            chunks = [targets[i:i + chunk_size] for i in range(0, len(targets), chunk_size)]
+            for part_idx, chunk in enumerate(chunks, start=1):
+                wb = openpyxl.load_workbook(effective_excel)
+                ws = wb[sheet]
+                active_rows = {r for r, _ in chunk}
+
+                for r in range(ws.max_row, start_row - 1, -1):
+                    val = str(ws.cell(r, 1).value or "").strip()
+                    if val and r not in active_rows:
+                        ws.delete_rows(r, 1)
+
+                cur_map = {}
+                for r in range(start_row, ws.max_row + 1):
+                    val = str(ws.cell(r, 1).value or "").strip()
+                    if val:
+                        cur_map[norm_id(val)] = (r, val)
+
+                for _, id_tiang in chunk:
+                    r, val = cur_map.get(norm_id(id_tiang), (None, id_tiang))
+                    if r is None:
+                        continue
+                    for cat_key, col_letter in col_map.items():
+                        src = pilih_foto_terbaik(photo_index, val, profile["keywords"][cat_key])
+                        if not src:
+                            missing_rows.append((asset_key, val, cat_key, col_letter, "foto tidak ditemukan"))
+                            continue
+
+                        anchor_cell, box_w, box_h = get_merged_box_px(ws, r, col_letter, pad_px=6, dpi_scale=dpi_scale)
+                        safe = re.sub(r"[^A-Za-z0-9_-]", "_", f"{val}_{cat_key}_{r}")
+                        dst = tmp_root / f"{safe}.jpg"
+                        new_w, new_h = compress_and_fit(src, dst, box_w, box_h, self.fit_mode.get(), quality, max_bytes)
+
+                        xl_img = XLImage(str(dst))
+                        xl_img.width = new_w
+                        xl_img.height = new_h
+                        ws.add_image(xl_img, anchor_cell)
+                        total_inserted += 1
+
+                suffix = f"_part{part_idx}" if len(chunks) > 1 else "_output"
+                out_path = excel_file.with_name(f"{excel_file.stem}{suffix}.xlsx")
+                wb.save(out_path)
+                wb.close()
+                output_files.append(out_path)
+                self.log(f"Batch {part_idx}/{len(chunks)} tersimpan -> {out_path.name}")
+
+            csv_path = excel_file.with_name(f"{excel_file.stem}_missing_log.csv")
+            with open(csv_path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["aset", "id", "kategori", "kolom", "keterangan"])
+                writer.writerows(missing_rows)
+
+            self.log(f"SELESAI | Foto masuk: {total_inserted} | Missing: {len(missing_rows)} | Log: {csv_path.name}")
             self.after(
                 0,
-                lambda: messagebox.showerror(
-                    "Error Buka Excel",
-                    f"File Excel tidak bisa dibuka langsung oleh openpyxl.\n"
-                    f"Buka dulu di Excel lalu Save As -> Excel Workbook (*.xlsx).\n\nDetail: {e}",
+                lambda: messagebox.showinfo(
+                    "Selesai",
+                    f"File dibuat: {len(output_files)}\nFoto masuk: {total_inserted}\nMissing: {len(missing_rows)}\nLog: {csv_path.name}",
                 ),
             )
-            return
-
-        if sheet not in wb.sheetnames:
-            available = ", ".join(wb.sheetnames)
-            self.after(0, lambda: messagebox.showerror("Error", f"Sheet '{sheet}' tidak ditemukan.\nSheet tersedia: {available}"))
-            return
-
-        ws = wb[sheet]
-        col_map = detect_columns(ws)
-        self.log(f"Mapping kolom ({sheet}): {col_map}")
-
-        row_by_norm_id = {}
-        for r in range(start_row, ws.max_row + 1):
-            val = str(ws.cell(r, 1).value or "").strip()
-            if val:
-                row_by_norm_id[norm_id(val)] = (r, val)
-
-        if self.mode.get() == "manual":
-            manual_ids = parse_manual_ids(self.txt_manual.get("1.0", "end"))
-            if not manual_ids:
-                self.after(0, lambda: messagebox.showerror("Error", "Masukkan minimal 1 ID manual."))
-                return
-            targets = []
-            next_row = ws.max_row + 1
-            for mid in manual_ids:
-                key = norm_id(mid)
-                if key in row_by_norm_id:
-                    targets.append((row_by_norm_id[key][0], row_by_norm_id[key][1]))
-                else:
-                    ws.cell(next_row, 1, mid)
-                    targets.append((next_row, mid))
-                    next_row += 1
-        else:
-            targets = [(r, val) for r, val in row_by_norm_id.values()]
-
-        inserted = 0
-        missing = 0
-
-        for r, id_tiang in targets:
-            folder_id = cari_folder_id(foto_root, id_tiang)
-            row_h_pt = ws.row_dimensions[r].height or 120
-            max_h_px = max(40, (row_h_pt - 8) / PX_TO_PT)
-
-            for cat_key, col_letter in col_map.items():
-                src = pilih_foto_terbaik(foto_root, folder_id, id_tiang, cat_key)
-                if not src:
-                    self.log(f"[MISS] {id_tiang} ({cat_key} -> {col_letter}): foto tidak cocok")
-                    missing += 1
-                    continue
-
-                col_idx = openpyxl.utils.column_index_from_string(col_letter)
-                col_w_chars = ws.column_dimensions[col_letter].width or 28
-                max_w_px = max(40, col_w_chars * 7.2)
-
-                safe = re.sub(r"[^A-Za-z0-9_-]", "_", f"{id_tiang}_{cat_key}_{r}")
-                dst = tmp_root / f"{safe}.jpg"
-
-                with Image.open(src) as im:
-                    im = ImageOps.exif_transpose(im).convert("RGB")
-                    im.thumbnail((int(max_w_px), int(max_h_px)))
-                    im.save(dst, "JPEG", quality=80, optimize=True)
-
-                ws.add_image(XLImage(str(dst)), f"{col_letter}{r}")
-                inserted += 1
-
-        out_path = effective_excel.with_name(f"{excel_file.stem}_output.xlsx")
-        wb.save(out_path)
-        self.log(f"SELESAI -> {out_path} | Foto masuk: {inserted} | Missing: {missing}")
-        self.after(0, lambda: messagebox.showinfo("Selesai", f"Output tersimpan:\n{out_path}"))
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 if __name__ == "__main__":
