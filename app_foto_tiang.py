@@ -12,6 +12,8 @@ import openpyxl
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.utils import get_column_letter
 
+APP_VERSION = "v2"
+
 DEFAULT_KEYWORDS = {
     "aksesoris": ["aksesoris", "acc", "asesoris"],
     "label": ["label", "label tiang", "label_tiang", "label-tiang"],
@@ -126,7 +128,7 @@ def parse_manual_ids(raw: str) -> list[str]:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Insert Foto Tiang (Batch & Manual ID) - v2")
+        self.title(f"Insert Foto Tiang (Batch & Manual ID) - {APP_VERSION}")
         self.geometry("760x580")
 
         self.excel_path = tk.StringVar()

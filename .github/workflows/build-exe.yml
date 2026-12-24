@@ -1,7 +1,16 @@
 name: Build Windows EXE
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: v2.0.${{ github.run_number }}
 
 jobs:
   build:
@@ -17,8 +26,19 @@ jobs:
           pip install pyinstaller openpyxl pillow
       - name: Build EXE
         run: pyinstaller --onefile --windowed --name "InsertFotoTiang" app_foto_tiang.py
+      - name: Copy versioned executable
+        shell: bash
+        run: cp dist/InsertFotoTiang.exe dist/InsertFotoTiang-${APP_VERSION}-windows.exe
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: InsertFotoTiang-windows
-          path: dist/InsertFotoTiang.exe
+          name: InsertFotoTiang-windows-${{ env.APP_VERSION }}
+          path: dist/InsertFotoTiang-${{ env.APP_VERSION }}-windows.exe
+      - name: Publish latest release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.APP_VERSION }}
+          name: Insert Foto Tiang ${{ env.APP_VERSION }}
+          generate_release_notes: true
+          files: dist/InsertFotoTiang-${{ env.APP_VERSION }}-windows.exe
