@@ -14,7 +14,7 @@ Aplikasi desktop Windows (`.exe`) untuk memasukkan foto dokumentasi tiang secara
 - **Mode Batch (dari Excel):** Membaca daftar ID Tiang dari sheet yang dipilih lalu mencocokkan folder dan foto secara otomatis.
 - **Mode Input ID Manual:** Memproses ID tertentu saja (dipisah enter, koma, atau spasi) untuk revisi cepat atau foto yang baru masuk.
 - **Pencocokan Folder & Nama File:** Mendukung struktur folder per ID Tiang beserta file yang memuat ID, keterangan (`AKSESORIS`, `LABEL`, `PONDASI`, `FULL`), dan tanggal/waktu; jika ada beberapa file dengan keterangan sama, dipilih yang terbaru.
-- **Resize Otomatis & Log Missing:** Menyesuaikan ukuran gambar agar file `.xlsx` output tidak terlalu membengkak, serta menampilkan daftar ID/kolom yang belum ditemukan.
+- **Resize Otomatis & Kompresi Default:** Foto mengikuti batas lebar kolom dan tinggi sel/area merge (mode **Fit** menjaga proporsi tanpa memperbesar foto kecil). Kompresi JPEG aktif otomatis dengan default kualitas 72 dan target maksimal 90 KB per foto; daftar ID/kolom yang belum ditemukan juga dicatat.
 - **Build `.exe` via GitHub Actions:** Menghasilkan `InsertFotoTiang.exe` di cloud tanpa perlu menginstal Python di laptop kerja.
 
 ## Struktur Repository

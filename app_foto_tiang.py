@@ -137,18 +137,18 @@ def get_merged_box_px(ws, row: int, col_letter: str, pad_px: int = 6, dpi_scale:
     for c in range(c_start, c_end + 1):
         w_char = ws.column_dimensions[get_column_letter(c)].width
         if not w_char:
-            w_char = ws.sheet_format.defaultColWidth or 12
-        total_w_px += max(10.0, float(w_char) * 7.5 + 5.0)
+            w_char = ws.sheet_format.defaultColWidth or 8.43
+        total_w_px += max(1.0, float(w_char) * 7.0 + 5.0)
 
     total_h_px = 0.0
     for r in range(r_start, r_end + 1):
         h_pt = ws.row_dimensions[r].height
         if not h_pt:
-            h_pt = ws.sheet_format.defaultRowHeight or 18
+            h_pt = ws.sheet_format.defaultRowHeight or 15
         total_h_px += float(h_pt) * (96.0 / 72.0)
 
-    box_w = max(40, int((total_w_px - pad_px * 2) * dpi_scale))
-    box_h = max(40, int((total_h_px - pad_px * 2) * dpi_scale))
+    box_w = max(1, int((total_w_px - pad_px * 2) * dpi_scale))
+    box_h = max(1, int((total_h_px - pad_px * 2) * dpi_scale))
     anchor_cell = f"{get_column_letter(c_start)}{r_start}"
     return anchor_cell, box_w, box_h
 
@@ -191,21 +191,34 @@ def compress_and_fit(
         im = ImageOps.exif_transpose(im).convert("RGB")
         if mode == "fill_crop":
             im = ImageOps.fit(im, (box_w, box_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-            new_w, new_h = box_w, box_h
+            display_w, display_h = box_w, box_h
         else:
-            ratio = min(box_w / im.width, box_h / im.height)
-            new_w = max(1, int(im.width * ratio))
-            new_h = max(1, int(im.height * ratio))
-            im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            ratio = min(1.0, box_w / im.width, box_h / im.height)
+            display_w = max(1, int(im.width * ratio))
+            display_h = max(1, int(im.height * ratio))
+            if (display_w, display_h) != im.size:
+                im = im.resize((display_w, display_h), Image.Resampling.LANCZOS)
 
         q = max(40, min(95, quality))
+        min_quality = 45
         while True:
             im.save(dst, "JPEG", quality=q, optimize=True, progressive=True, subsampling=2)
-            if dst.stat().st_size <= max_bytes or q <= 45:
+            if dst.stat().st_size <= max_bytes:
                 break
-            q -= 6
+            if q > min_quality:
+                q = max(min_quality, q - 6)
+                continue
 
-        return new_w, new_h
+            if im.width == 1 and im.height == 1:
+                break
+            scale = min(0.85, (max_bytes / dst.stat().st_size) ** 0.5 * 0.9)
+            new_size = (max(1, int(im.width * scale)), max(1, int(im.height * scale)))
+            if new_size == im.size:
+                new_size = (max(1, im.width - 1), max(1, im.height - 1))
+            im = im.resize(new_size, Image.Resampling.LANCZOS)
+            q = max(min(quality, 95), 40)
+
+        return display_w, display_h
 
 
 def parse_manual_ids(raw: str) -> list[str]:
