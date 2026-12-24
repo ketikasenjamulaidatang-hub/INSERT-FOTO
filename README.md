@@ -1,5 +1,9 @@
 # Insert Foto Tiang (Batch & Manual ID)
 
+## Rilis Pertama
+
+**Versi:** [`v1.0.0`](https://github.com/ketikasenjamulaidatang-hub/INSERT-FOTO/releases/tag/v1.0.0)
+
 Aplikasi desktop Windows (`.exe`) untuk memasukkan foto dokumentasi tiang secara otomatis ke template Excel laporan lapangan (seperti sheet `PHOTO TIANG 6m`, `FOTO TIANG 7m`, dan `FOTO TIANG 9m`) berdasarkan **ID Tiang**, keterangan foto, serta tanggal/waktu pada nama file.
 
 ## Fitur Utama
