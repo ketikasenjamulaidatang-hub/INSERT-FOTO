@@ -1,0 +1,60 @@
+name: Build Windows EXE (32-bit & 64-bit)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            label: 32bit
+            heif: false
+          - arch: x64
+            label: 64bit
+            heif: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (${{ matrix.label }})
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.arch }}
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller openpyxl pillow
+          if [ "${{ matrix.heif }}" = "true" ]; then
+            pip install pillow-heif || true
+          fi
+
+      - name: Build EXE (${{ matrix.label }})
+        run: pyinstaller --onefile --windowed --name "FotoTiang-${{ matrix.label }}" app_foto_tiang.py
+
+      - name: Upload EXE artifact (${{ matrix.label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: FotoTiang-Windows-${{ matrix.label }}
+          path: dist/FotoTiang-${{ matrix.label }}.exe
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.0-win
+          name: "Foto Tiang Windows v2.0.0 (32-bit & 64-bit)"
+          files: dist/FotoTiang-${{ matrix.label }}.exe
+          make_latest: "true"
